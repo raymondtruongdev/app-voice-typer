@@ -7,9 +7,43 @@ App thanh menu cho macOS: bấm `⌃V` (đổi được trong Cài đặt), nói
 - `macos/`: app macOS (Swift)
 - `vendor/tinyasr`, `models/`: thư viện nhận giọng nói và model, dùng chung cho các nền tảng (không nằm trong git)
 
+## Tải tinyasr và model
+
+Mã tinyasr và model là của tác giả khác nên không nằm trong repo này. Trên máy mới, chạy một lần ở thư mục gốc của repo, trước khi build (trên Windows dùng Git Bash).
+
+| Thành phần | Nguồn | Phiên bản |
+| --- | --- | --- |
+| tinyasr 0.1.0 | [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) | commit `8bdecc4` |
+| Model | [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/fd84d0d9d53869464859e521b7e783ddae89f056/models) (Hugging Face) | revision `fd84d0d` |
+
+```sh
+# tinyasr: chỉ lấy các file cần để build (khoảng 2 MB), không tải cả repo
+REV=8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0
+git init vendor/tinyasr
+git -C vendor/tinyasr remote add origin https://github.com/dkaraush/tinyasr.git
+git -C vendor/tinyasr sparse-checkout set src include
+git -C vendor/tinyasr fetch --depth 1 --filter=blob:none origin $REV
+git -C vendor/tinyasr checkout $REV
+
+# model
+mkdir -p models
+BASE=https://huggingface.co/TelegramMessenger/TinyASR/resolve/fd84d0d9d53869464859e521b7e783ddae89f056/models
+for f in vi.tzf silero_vad.onnx tinypar.tpar; do
+  curl -fL "$BASE/$f.gz" | gunzip > "models/$f"
+done
+```
+
+SHA-256 sau khi giải nén (kiểm tra bằng `shasum -a 256 models/*`):
+
+```
+f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31  models/silero_vad.onnx
+0a1d94dd4580a67ba3a38946ff66681e2640bf02e411604410a12b6103896ac9  models/tinypar.tpar
+6c4f2ad58ad6444bae8c636c98d0ed6ef8305f266bac5769d948dcb366ade31f  models/vi.tzf
+```
+
 ## Build (macOS)
 
-Cần Command Line Tools và Rust (`brew install rust`). Mã tinyasr đặt ở `vendor/tinyasr`, model đã giải nén (`vi.tzf`, `silero_vad.onnx`, `tinypar.tpar`) đặt ở `models/`.
+Cần Command Line Tools và Rust (`brew install rust`), cùng tinyasr và model đã tải ở bước trên.
 
 ```sh
 cd macos
