@@ -8,7 +8,19 @@ struct Shortcut: Equatable {
     let modifiers: Int // cờ modifier của Carbon
     let keyName: String
 
-    static let standard = Shortcut(key: kVK_ANSI_V, modifiers: controlKey, keyName: "V")
+    /// Việc mà phím tắt làm; rawValue là tiền tố khoá trong UserDefaults.
+    enum Role: String, CaseIterable {
+        case toggle = "hotkey", pause = "pause"
+
+        var standard: Shortcut {
+            switch self {
+            case .toggle: return Shortcut(key: kVK_F10, modifiers: 0, keyName: "F10")
+            case .pause: return Shortcut(key: kVK_F9, modifiers: 0, keyName: "F9")
+            }
+        }
+    }
+
+    func sameKeys(as other: Shortcut) -> Bool { key == other.key && modifiers == other.modifiers }
 
     var label: String {
         var out = ""
@@ -19,17 +31,17 @@ struct Shortcut: Equatable {
         return out + keyName
     }
 
-    static func load() -> Shortcut {
-        let d = UserDefaults.standard
-        guard let name = d.string(forKey: "hotkeyName") else { return standard }
-        return Shortcut(key: d.integer(forKey: "hotkeyCode"), modifiers: d.integer(forKey: "hotkeyModifiers"), keyName: name)
+    static func load(_ role: Role) -> Shortcut {
+        let d = UserDefaults.standard, k = role.rawValue
+        guard let name = d.string(forKey: k + "Name") else { return role.standard }
+        return Shortcut(key: d.integer(forKey: k + "Code"), modifiers: d.integer(forKey: k + "Modifiers"), keyName: name)
     }
 
-    func save() {
-        let d = UserDefaults.standard
-        d.set(key, forKey: "hotkeyCode")
-        d.set(modifiers, forKey: "hotkeyModifiers")
-        d.set(keyName, forKey: "hotkeyName")
+    func save(_ role: Role) {
+        let d = UserDefaults.standard, k = role.rawValue
+        d.set(key, forKey: k + "Code")
+        d.set(modifiers, forKey: k + "Modifiers")
+        d.set(keyName, forKey: k + "Name")
     }
 
     /// Phím vừa bấm thành phím tắt. Phải có ⌃, ⌥ hoặc ⌘ (trừ phím F) để không chiếm phím gõ chữ.
@@ -63,82 +75,293 @@ struct Shortcut: Equatable {
     }
 }
 
+/// Thời gian giữ popup sau khi điền chữ xong.
+enum HideDelay {
+    static let standard = 2.5
+    private static let choices: [Double] = [0, 1, 2.5, 5, 10, 30]
+
+    private static func title(_ seconds: Double) -> String {
+        if seconds == 0 { return tr("Immediately", "Tắt ngay") }
+        let number = seconds.formatted(.number.locale(Locale(identifier: Language.current.rawValue)))
+        return tr(seconds == 1 ? "1 second" : "\(number) seconds", "\(number) giây")
+    }
+
+    static var seconds: Double {
+        get { UserDefaults.standard.object(forKey: "hideDelay") as? Double ?? standard }
+        set { UserDefaults.standard.set(newValue, forKey: "hideDelay") }
+    }
+
+    /// Giá trị đang chọn kèm dấu › để biết bấm vào sẽ có danh sách.
+    static var label: String { title(seconds) + " ›" }
+
+    static func menu() -> ChoiceMenu {
+        ChoiceMenu(titles: { choices.map(title) }, selected: { choices.firstIndex(of: seconds) }, choose: { seconds = choices[$0] })
+    }
+}
+
+extension NSFont {
+    /// Chữ phím tắt: to hơn tên mục một chút, cùng độ đậm.
+    static let shortcut = NSFont.systemFont(ofSize: 14)
+}
+
+extension NSMenuItem {
+    /// Tên mục kèm phím tắt canh phải. Phím tắt chuẩn của macOS luôn nhỏ và xám nên tự vẽ;
+    /// không đặt màu để chữ tự trắng, tự mờ khi mục bị khoá và tự đổi khi được chọn.
+    func setTitle(_ title: String, shortcut: String) {
+        setTitle(title, right: Self.columns(shortcut))
+    }
+
+    /// Mục bấm vào sẽ có danh sách chọn.
+    func setTitleWithChevron(_ title: String) {
+        let chevron = NSTextAttachment()
+        let style = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?.withSymbolConfiguration(style)
+        setTitle(title, right: NSAttributedString(attachment: chevron))
+    }
+
+    private func setTitle(_ title: String, right: NSAttributedString) {
+        let style = NSMutableParagraphStyle()
+        style.tabStops = [NSTextTab(textAlignment: .right, location: 250)]
+        let text = NSMutableAttributedString(string: title + "\t", attributes: [.font: NSFont.menuFont(ofSize: 0)])
+        text.append(right)
+        text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+        attributedTitle = text
+    }
+
+    /// Như menu chuẩn: phím một ký tự nằm giữa một ô rộng cố định, để các ký hiệu ⌘ ⌥ ⇧ ⌃ thẳng cột với nhau.
+    private static func columns(_ shortcut: String) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: shortcut, attributes: [.font: NSFont.shortcut])
+        let modifiers = shortcut.prefix { "⌃⌥⇧⌘".contains($0) }.count
+        for i in 0..<modifiers { text.addAttribute(.kern, value: 2, range: NSRange(location: i, length: 1)) }
+        guard modifiers > 0, shortcut.count == modifiers + 1 else { return text }
+        let key = NSRange(location: modifiers, length: text.length - modifiers)
+        let spare = max(0, 12 - text.attributedSubstring(from: key).size().width)
+        text.addAttribute(.kern, value: 2 + spare / 2, range: NSRange(location: modifiers - 1, length: 1))
+        text.addAttribute(.kern, value: spare / 2, range: key)
+        return text
+    }
+}
+
+/// Danh sách chọn một mục, mục đang chọn có dấu ✓.
+final class ChoiceMenu: NSMenu, NSMenuDelegate {
+    private let titles: () -> [String]
+    private let selected: () -> Int?
+    private let choose: (Int) -> Void
+
+    init(titles: @escaping () -> [String], selected: @escaping () -> Int?, choose: @escaping (Int) -> Void) {
+        self.titles = titles
+        self.selected = selected
+        self.choose = choose
+        super.init(title: "")
+        delegate = self
+        menuNeedsUpdate(self)
+    }
+
+    required init(coder: NSCoder) { fatalError("unused") }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        removeAllItems()
+        for (i, title) in titles().enumerated() {
+            let item = addItem(withTitle: title, action: #selector(pick), keyEquivalent: "")
+            item.target = self
+            item.state = i == selected() ? .on : .off
+        }
+    }
+
+    @objc private func pick(_ item: NSMenuItem) { choose(index(of: item)) }
+}
+
+/// Một dòng kiểu menu macOS: tên bên trái, giá trị xám canh phải, tô màu khi rê chuột.
+final class MenuRow: NSView {
+    private let label: NSTextField
+    private let detail = NSTextField(labelWithString: "")
+    private let action: (MenuRow) -> Void
+    private var hovered = false { didSet { recolor() } }
+    var value = "" {
+        didSet { detail.stringValue = value; setAccessibilityValue(value) }
+    }
+
+    init(_ title: String, frame: NSRect, action: @escaping (MenuRow) -> Void) {
+        label = NSTextField(labelWithString: title)
+        self.action = action
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        label.frame = NSRect(x: 12, y: 6, width: 200, height: 18)
+        detail.frame = NSRect(x: frame.width - 152, y: 5, width: 140, height: 20)
+        detail.alignment = .right
+        label.font = .menuFont(ofSize: 13)
+        detail.font = .shortcut
+        for field in [label, detail] { addSubview(field) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+        recolor()
+    }
+
+    required init?(coder: NSCoder) { fatalError("unused") }
+
+    private func recolor() {
+        label.textColor = hovered ? .white : .labelColor
+        detail.textColor = hovered ? .white : .labelColor
+        layer?.backgroundColor = hovered ? NSColor.controlAccentColor.cgColor : nil
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func mouseDown(with event: NSEvent) { action(self) }
+    override func accessibilityPerformPress() -> Bool { action(self); return true }
+}
+
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
-    private let button = NSButton()
+    private var rows: [Shortcut.Role: MenuRow] = [:]
+    private var delay: MenuRow!
+    private var language: MenuRow!
+    private let delayMenu = HideDelay.menu()
+    private lazy var languageMenu = ChoiceMenu(
+        titles: { Language.allCases.map(\.name) },
+        selected: { Language.allCases.firstIndex(of: .current) },
+        choose: { [unowned self] in change(Language.allCases[$0]) })
     private let note = NSTextField(wrappingLabelWithString: "")
     private var monitor: Any?
-    private let current: () -> Shortcut
+    private var editing = Shortcut.Role.toggle
+    private let current: (Shortcut.Role) -> Shortcut
     private let suspend: () -> Void
-    private let apply: (Shortcut) -> Bool
+    private let apply: (Shortcut.Role, Shortcut) -> Bool
+    private let languageChanged: () -> Void
 
     /// suspend: tạm gỡ phím tắt để bắt được phím mới. apply: đăng ký phím, trả về false nếu không được.
-    init(current: @escaping () -> Shortcut, suspend: @escaping () -> Void, apply: @escaping (Shortcut) -> Bool) {
+    init(current: @escaping (Shortcut.Role) -> Shortcut, suspend: @escaping () -> Void,
+         apply: @escaping (Shortcut.Role, Shortcut) -> Bool, languageChanged: @escaping () -> Void) {
         self.current = current
         self.suspend = suspend
         self.apply = apply
+        self.languageChanged = languageChanged
     }
 
     func show() {
         if window == nil { build() }
-        button.title = current().label
-        note.stringValue = "Bấm vào ô phím tắt rồi nhấn tổ hợp mới. Esc để bỏ qua."
+        refresh()
+        showHelp()
         NSApp.activate(ignoringOtherApps: true)
         window?.center()
         window?.makeKeyAndOrderFront(nil)
     }
 
-    private func build() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 150),
-                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        w.title = "Cài đặt VoiceTyper"
-        w.isReleasedWhenClosed = false
-        w.delegate = self
-
-        let label = NSTextField(labelWithString: "Phím tắt bật / dừng nghe:")
-        label.frame = NSRect(x: 20, y: 108, width: 190, height: 20)
-        button.bezelStyle = .rounded
-        button.target = self
-        button.action = #selector(record)
-        button.frame = NSRect(x: 214, y: 101, width: 146, height: 32)
-        note.font = .systemFont(ofSize: 12)
-        note.textColor = .secondaryLabelColor
-        note.frame = NSRect(x: 20, y: 48, width: 340, height: 40)
-        let reset = NSButton(title: "Mặc định (\(Shortcut.standard.label))", target: self, action: #selector(restore))
-        reset.frame = NSRect(x: 14, y: 12, width: 150, height: 30)
-        for view in [label, button, note, reset] { w.contentView?.addSubview(view) }
-        window = w
+    private func showHelp() {
+        note.stringValue = tr("Click a shortcut row, then press the new keys. Esc to skip.",
+                              "Bấm vào một dòng phím tắt rồi nhấn tổ hợp mới. Esc để bỏ qua.")
     }
 
-    @objc private func record() {
+    private func change(_ new: Language) {
+        guard new != .current else { return }
+        if monitor != nil { finish(current(editing)) }
+        Language.current = new
+        languageChanged()
+        // Chờ dòng vừa bấm xử lý xong rồi mới dựng lại nội dung cửa sổ
+        DispatchQueue.main.async { [self] in fill(); refresh(); showHelp() }
+    }
+
+    private func refresh() {
+        for (role, row) in rows { row.value = current(role).label }
+        delay.value = HideDelay.label
+        language.value = Language.current.name + " ›"
+    }
+
+    private func build() {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 276),
+                         styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.titlebarAppearsTransparent = true
+        w.isMovableByWindowBackground = true
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        window = w
+        fill()
+    }
+
+    /// Nội dung cửa sổ theo ngôn ngữ đang chọn.
+    private func fill() {
+        window?.title = tr("VoiceTyper Settings", "Cài đặt VoiceTyper")
+        let background = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 340, height: 276))
+        background.material = .menu
+        background.state = .active
+        window?.contentView = background
+
+        func row(_ title: String, y: CGFloat, action: @escaping (MenuRow) -> Void) -> MenuRow {
+            let row = MenuRow(title, frame: NSRect(x: 6, y: y, width: 328, height: 30), action: action)
+            background.addSubview(row)
+            return row
+        }
+        func separator(y: CGFloat) {
+            let line = NSBox(frame: NSRect(x: 18, y: y, width: 304, height: 1))
+            line.boxType = .separator
+            background.addSubview(line)
+        }
+        rows[.toggle] = row(tr("Start / Finish Dictation", "Bật / dừng nghe"), y: 210) { [unowned self] in record(.toggle, $0) }
+        rows[.pause] = row(tr("Pause / Resume", "Tạm dừng / nói tiếp"), y: 180) { [unowned self] in record(.pause, $0) }
+        separator(y: 173)
+        delay = row(tr("Close Popup After", "Tắt popup sau khi xong"), y: 136) { [unowned self] row in
+            delayMenu.popUp(positioning: nil, at: NSPoint(x: row.bounds.maxX - 110, y: 0), in: row)
+            refresh()
+        }
+        language = row(tr("Language", "Ngôn ngữ") + tr(" / Ngôn ngữ", " / Language"), y: 106) { [unowned self] row in
+            languageMenu.popUp(positioning: nil, at: NSPoint(x: row.bounds.maxX - 110, y: 0), in: row)
+        }
+        separator(y: 99)
+        _ = row(tr("Restore Defaults", "Khôi phục mặc định"), y: 62) { [unowned self] _ in restore() }
+
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        note.frame = NSRect(x: 18, y: 12, width: 304, height: 42)
+        background.addSubview(note)
+    }
+
+    private func record(_ role: Shortcut.Role, _ row: MenuRow) {
         guard monitor == nil else { return }
+        editing = role
         suspend()
-        button.title = "Nhấn phím…"
+        row.value = tr("Press keys…", "Nhấn phím…")
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if Int(event.keyCode) == kVK_Escape { self.finish(self.current()) }
+            if Int(event.keyCode) == kVK_Escape { self.finish(self.current(role)) }
             else if let shortcut = Shortcut(event: event) { self.finish(shortcut) }
-            else { self.note.stringValue = "Cần kèm ⌃, ⌥ hoặc ⌘ (hoặc dùng phím F1–F12)." }
+            else { self.note.stringValue = tr("Include ⌃, ⌥ or ⌘ (or use F1–F12).", "Cần kèm ⌃, ⌥ hoặc ⌘ (hoặc dùng phím F1–F12).") }
             return nil
         }
     }
 
-    @objc private func restore() { finish(.standard) }
+    private func restore() {
+        HideDelay.seconds = HideDelay.standard
+        for role in Shortcut.Role.allCases {
+            editing = role
+            guard finish(role.standard) else { return }
+        }
+        note.stringValue = tr("Defaults restored.", "Đã khôi phục mặc định.")
+    }
 
-    private func finish(_ shortcut: Shortcut) {
+    @discardableResult
+    private func finish(_ shortcut: Shortcut) -> Bool {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if apply(shortcut) {
+        let ok = apply(editing, shortcut)
+        if ok {
             note.stringValue = shortcut.modifiers == controlKey
-                ? "Đang dùng \(shortcut.label). Phím này sẽ không còn tới app khác (ví dụ Terminal)."
-                : "Đang dùng \(shortcut.label)."
+                ? tr("Using \(shortcut.label). Other apps (such as Terminal) will no longer receive it.",
+                     "Đang dùng \(shortcut.label). Phím này sẽ không còn tới app khác (ví dụ Terminal).")
+                : tr("Using \(shortcut.label).", "Đang dùng \(shortcut.label).")
         } else {
-            note.stringValue = "Không đăng ký được \(shortcut.label), có thể app khác đang dùng."
+            note.stringValue = tr(
+                "Can’t use \(shortcut.label): it matches the other shortcut or is in use by another app.",
+                "Không dùng được \(shortcut.label): trùng phím tắt còn lại hoặc app khác đang dùng.")
         }
-        button.title = current().label
+        refresh()
+        return ok
     }
 
     func windowWillClose(_ notification: Notification) {
-        if monitor != nil { finish(current()) }
+        if monitor != nil { finish(current(editing)) }
     }
 }

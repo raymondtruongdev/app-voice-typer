@@ -1,6 +1,12 @@
 # VoiceTyper
 
-App thanh menu cho macOS: bấm `⌃V` (đổi được trong Cài đặt), nói tiếng Việt, bấm lại để chữ được điền vào ô đang gõ (không có ô nhập thì chép vào clipboard). `Esc` để huỷ. Nhận giọng nói bằng [tinyasr](https://github.com/dkaraush/tinyasr), chạy trên máy.
+App thanh menu cho macOS: bấm `F10` (đổi được trong Cài đặt), nói tiếng Việt, bấm lại để chữ được điền vào ô đang gõ (không có ô nhập thì chép vào clipboard). `Esc` để huỷ. Nhận giọng nói bằng [tinyasr](https://github.com/dkaraush/tinyasr), chạy trên máy.
+
+## Sử dụng
+
+- **Tạm dừng để sửa:** khi đang nói, bấm `F9` (đổi được). Popup thành ô sửa chữ; bấm `F9` lần nữa để nói tiếp, chữ mới nối vào cuối phần đã sửa. Bấm phím bật / dừng để điền luôn.
+- **Thời gian tắt popup:** chọn trong menu 🎙, từ tắt ngay đến 30 giây sau khi xong.
+- **Ngôn ngữ giao diện:** tiếng Việt hoặc English, chọn trong 🎙 → Cài đặt (Settings). Lần đầu theo ngôn ngữ của macOS.
 
 ## Cấu trúc
 

@@ -12,7 +12,7 @@ final class Microphone {
         guard source.sampleRate > 0,
               let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: source, to: target)
-        else { throw ASRError(errorDescription: "Không mở được micro") }
+        else { throw ASRError(errorDescription: tr("Could not open the microphone", "Không mở được micro")) }
 
         input.installTap(onBus: 0, bufferSize: 4096, format: source) { buffer, _ in
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * 16000 / source.sampleRate) + 32

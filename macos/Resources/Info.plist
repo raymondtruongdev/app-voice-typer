@@ -5,8 +5,9 @@
   <key>CFBundleName</key><string>VoiceTyper</string>
   <key>CFBundleExecutable</key><string>VoiceTyper</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>VoiceTyper nghe giọng nói của bạn để chuyển thành chữ, ngay trên máy.</string>
+  <key>NSMicrophoneUsageDescription</key><string>VoiceTyper listens to your voice and converts it to text on this Mac.</string>
 </dict></plist>

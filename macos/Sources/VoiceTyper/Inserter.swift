@@ -21,13 +21,13 @@ enum Inserter {
     }
 
     private static func inspect() -> (editable: Bool, role: String) {
-        guard let element = focusedElement() else { return (false, "không có phần tử focus") }
+        guard let element = focusedElement() else { return (false, "no focused element") }
         var value: CFTypeRef?
         AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &value)
         let role = value as? String ?? "?"
         var subrole: CFTypeRef?
         AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
-        if subrole as? String == "AXSecureTextField" { return (false, "ô mật khẩu") }
+        if subrole as? String == "AXSecureTextField" { return (false, "password field") }
         if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) { return (true, role) }
         // Ô soạn thảo tự vẽ (web, Word): có vùng chọn chữ sửa được
         var settable = DarwinBoolean(false)
@@ -39,10 +39,10 @@ enum Inserter {
 
     static func deliver(_ text: String) -> Result {
         let trusted = AXIsProcessTrusted()
-        let target = trusted ? inspect() : (editable: false, role: "chưa cấp quyền Accessibility")
+        let target = trusted ? inspect() : (editable: false, role: "no Accessibility permission")
         // Nhiều trình soạn thảo tự vẽ (Sublime Text, một số app web) không báo ô nhập cho macOS:
         // vẫn thử dán, và để chữ lại trong clipboard phòng khi không có chỗ nhận.
-        let uncertain = trusted && !target.editable && target.role != "ô mật khẩu"
+        let uncertain = trusted && !target.editable && target.role != "password field"
         let result: Result = target.editable ? .pasted : uncertain ? .pastedAndCopied : .copied
         log("\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?") | \(target.role) | \(result)")
 
