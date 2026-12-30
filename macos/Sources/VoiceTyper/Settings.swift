@@ -108,22 +108,10 @@ extension NSMenuItem {
     /// Tên mục kèm phím tắt canh phải. Phím tắt chuẩn của macOS luôn nhỏ và xám nên tự vẽ;
     /// không đặt màu để chữ tự trắng, tự mờ khi mục bị khoá và tự đổi khi được chọn.
     func setTitle(_ title: String, shortcut: String) {
-        setTitle(title, right: Self.columns(shortcut))
-    }
-
-    /// Mục bấm vào sẽ có danh sách chọn.
-    func setTitleWithChevron(_ title: String) {
-        let chevron = NSTextAttachment()
-        let style = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-        chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?.withSymbolConfiguration(style)
-        setTitle(title, right: NSAttributedString(attachment: chevron))
-    }
-
-    private func setTitle(_ title: String, right: NSAttributedString) {
         let style = NSMutableParagraphStyle()
         style.tabStops = [NSTextTab(textAlignment: .right, location: 250)]
         let text = NSMutableAttributedString(string: title + "\t", attributes: [.font: NSFont.menuFont(ofSize: 0)])
-        text.append(right)
+        text.append(Self.columns(shortcut))
         text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
         attributedTitle = text
     }
@@ -139,6 +127,40 @@ extension NSMenuItem {
         text.addAttribute(.kern, value: 2 + spare / 2, range: NSRange(location: modifiers - 1, length: 1))
         text.addAttribute(.kern, value: spare / 2, range: key)
         return text
+    }
+}
+
+/// Dòng có menu con. Dòng chuẩn của macOS chừa riêng một cột cho dấu ›, làm phím tắt ở các dòng khác
+/// không thẳng mép phải, nên tự vẽ; menu con vẫn do macOS mở khi rê chuột.
+final class SubmenuRow: NSView {
+    static func item(_ title: String, submenu: NSMenu) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        let row = SubmenuRow(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        row.autoresizingMask = .width
+        item.view = row
+        return item
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let item = enclosingMenuItem else { return }
+        let color: NSColor = item.isHighlighted ? .selectedMenuItemTextColor : .labelColor
+        if item.isHighlighted {
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 7, yRadius: 7).fill()
+        }
+        let text = NSAttributedString(string: item.title, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: color])
+        text.draw(at: NSPoint(x: 30, y: ((bounds.height - text.size().height) / 2).rounded()))
+        let chevron = NSBezierPath()
+        let tip = NSPoint(x: bounds.maxX - 20, y: bounds.midY)
+        chevron.move(to: NSPoint(x: tip.x - 4.5, y: tip.y + 4.5))
+        chevron.line(to: tip)
+        chevron.line(to: NSPoint(x: tip.x - 4.5, y: tip.y - 4.5))
+        chevron.lineWidth = 1.7
+        chevron.lineCapStyle = .round
+        chevron.lineJoinStyle = .round
+        color.setStroke()
+        chevron.stroke()
     }
 }
 
@@ -219,27 +241,20 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var rows: [Shortcut.Role: MenuRow] = [:]
     private var delay: MenuRow!
-    private var language: MenuRow!
     private let delayMenu = HideDelay.menu()
-    private lazy var languageMenu = ChoiceMenu(
-        titles: { Language.allCases.map(\.name) },
-        selected: { Language.allCases.firstIndex(of: .current) },
-        choose: { [unowned self] in change(Language.allCases[$0]) })
     private let note = NSTextField(wrappingLabelWithString: "")
     private var monitor: Any?
     private var editing = Shortcut.Role.toggle
     private let current: (Shortcut.Role) -> Shortcut
     private let suspend: () -> Void
     private let apply: (Shortcut.Role, Shortcut) -> Bool
-    private let languageChanged: () -> Void
 
     /// suspend: tạm gỡ phím tắt để bắt được phím mới. apply: đăng ký phím, trả về false nếu không được.
     init(current: @escaping (Shortcut.Role) -> Shortcut, suspend: @escaping () -> Void,
-         apply: @escaping (Shortcut.Role, Shortcut) -> Bool, languageChanged: @escaping () -> Void) {
+         apply: @escaping (Shortcut.Role, Shortcut) -> Bool) {
         self.current = current
         self.suspend = suspend
         self.apply = apply
-        self.languageChanged = languageChanged
     }
 
     func show() {
@@ -256,23 +271,22 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                               "Bấm vào một dòng phím tắt rồi nhấn tổ hợp mới. Esc để bỏ qua.")
     }
 
-    private func change(_ new: Language) {
-        guard new != .current else { return }
+    /// Dựng lại nội dung sau khi đổi ngôn ngữ giao diện.
+    func reload() {
+        guard window != nil else { return }
         if monitor != nil { finish(current(editing)) }
-        Language.current = new
-        languageChanged()
-        // Chờ dòng vừa bấm xử lý xong rồi mới dựng lại nội dung cửa sổ
-        DispatchQueue.main.async { [self] in fill(); refresh(); showHelp() }
+        fill()
+        refresh()
+        showHelp()
     }
 
     private func refresh() {
         for (role, row) in rows { row.value = current(role).label }
         delay.value = HideDelay.label
-        language.value = Language.current.name + " ›"
     }
 
     private func build() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 276),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 246),
                          styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         w.titlebarAppearsTransparent = true
         w.isMovableByWindowBackground = true
@@ -285,7 +299,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Nội dung cửa sổ theo ngôn ngữ đang chọn.
     private func fill() {
         window?.title = tr("VoiceTyper Settings", "Cài đặt VoiceTyper")
-        let background = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 340, height: 276))
+        let background = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 340, height: 246))
         background.material = .menu
         background.state = .active
         window?.contentView = background
@@ -300,15 +314,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             line.boxType = .separator
             background.addSubview(line)
         }
-        rows[.toggle] = row(tr("Start / Finish Dictation", "Bật / dừng nghe"), y: 210) { [unowned self] in record(.toggle, $0) }
-        rows[.pause] = row(tr("Pause / Resume", "Tạm dừng / nói tiếp"), y: 180) { [unowned self] in record(.pause, $0) }
-        separator(y: 173)
-        delay = row(tr("Close Popup After", "Tắt popup sau khi xong"), y: 136) { [unowned self] row in
+        rows[.toggle] = row(tr("Start / Finish Dictation", "Bật / dừng nghe"), y: 180) { [unowned self] in record(.toggle, $0) }
+        rows[.pause] = row(tr("Pause / Resume", "Tạm dừng / nói tiếp"), y: 150) { [unowned self] in record(.pause, $0) }
+        separator(y: 143)
+        delay = row(tr("Close Popup After", "Tắt popup sau khi xong"), y: 106) { [unowned self] row in
             delayMenu.popUp(positioning: nil, at: NSPoint(x: row.bounds.maxX - 110, y: 0), in: row)
             refresh()
-        }
-        language = row(tr("Language", "Ngôn ngữ") + tr(" / Ngôn ngữ", " / Language"), y: 106) { [unowned self] row in
-            languageMenu.popUp(positioning: nil, at: NSPoint(x: row.bounds.maxX - 110, y: 0), in: row)
         }
         separator(y: 99)
         _ = row(tr("Restore Defaults", "Khôi phục mặc định"), y: 62) { [unowned self] _ in restore() }

@@ -1,12 +1,13 @@
 # VoiceTyper
 
-App thanh menu cho macOS: bấm `F10` (đổi được trong Cài đặt), nói tiếng Việt, bấm lại để chữ được điền vào ô đang gõ (không có ô nhập thì chép vào clipboard). `Esc` để huỷ. Nhận giọng nói bằng [tinyasr](https://github.com/dkaraush/tinyasr), chạy trên máy.
+App thanh menu cho macOS: bấm `F10` (đổi được trong Cài đặt), nói tiếng Việt, Anh hoặc Trung, bấm lại để chữ được điền vào ô đang gõ (không có ô nhập thì chép vào clipboard). `Esc` để huỷ. Nhận giọng nói bằng [tinyasr](https://github.com/dkaraush/tinyasr), chạy trên máy.
 
 ## Sử dụng
 
+- **Model nhận dạng giọng nói:** Tiếng Việt, English hoặc 中文 (giản thể), chọn trong menu 🎙 hoặc nút ở góc popup. Đổi khi đang nói thì cả đoạn đang nói được nhận lại bằng ngôn ngữ mới; muốn trộn nhiều thứ tiếng thì tạm dừng, đổi rồi nói tiếp.
 - **Tạm dừng để sửa:** khi đang nói, bấm `F9` (đổi được). Popup thành ô sửa chữ; bấm `F9` lần nữa để nói tiếp, chữ mới nối vào cuối phần đã sửa. Bấm phím bật / dừng để điền luôn.
 - **Thời gian tắt popup:** chọn trong menu 🎙, từ tắt ngay đến 30 giây sau khi xong.
-- **Ngôn ngữ giao diện:** tiếng Việt hoặc English, chọn trong 🎙 → Cài đặt (Settings). Lần đầu theo ngôn ngữ của macOS.
+- **Ngôn ngữ giao diện:** tiếng Việt hoặc English, chọn trong menu 🎙 → Giao diện (Interface). Lần đầu theo ngôn ngữ của macOS.
 
 ## Cấu trúc
 
@@ -34,7 +35,7 @@ git -C vendor/tinyasr checkout $REV
 # model
 mkdir -p models
 BASE=https://huggingface.co/TelegramMessenger/TinyASR/resolve/fd84d0d9d53869464859e521b7e783ddae89f056/models
-for f in vi.tzf silero_vad.onnx tinypar.tpar; do
+for f in vi.tzf en-ru-uk.tzf zh.tzf silero_vad.onnx tinypar.tpar; do
   curl -fL "$BASE/$f.gz" | gunzip > "models/$f"
 done
 ```
@@ -42,9 +43,11 @@ done
 SHA-256 sau khi giải nén (kiểm tra bằng `shasum -a 256 models/*`):
 
 ```
+78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69  models/en-ru-uk.tzf
 f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31  models/silero_vad.onnx
 0a1d94dd4580a67ba3a38946ff66681e2640bf02e411604410a12b6103896ac9  models/tinypar.tpar
 6c4f2ad58ad6444bae8c636c98d0ed6ef8305f266bac5769d948dcb366ade31f  models/vi.tzf
+77e634e6b16298862169df056b9f279dc9d4fd13f982eccc4f690c86a35e1bdd  models/zh.tzf
 ```
 
 ## Build (macOS)

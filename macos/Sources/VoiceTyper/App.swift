@@ -4,11 +4,12 @@ import AppKit
 import AVFoundation
 import Carbon.HIToolbox
 
-final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     private enum State { case loading, idle, recording, paused, processing }
     private var state = State.loading
     private let queue = DispatchQueue(label: "asr", qos: .userInteractive)
-    private var transcriber: Transcriber?
+    private var transcriber: Transcriber? // chỉ dùng trên queue
+    private var speech = SpeechLanguage.saved
     private let microphone = Microphone()
     private let popup = Popup()
     private var toggle: HotKey?
@@ -16,17 +17,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var escape: HotKey?
     private var item: NSStatusItem!
     private var pcm: [Float] = []
+    private var relabeled = "" // phần đầu đoạn đang thu, đã nhận lại sau khi đổi ngôn ngữ; chỉ dùng trên queue
     private var draft = "" // chữ của các đoạn trước lần tạm dừng, gồm cả phần người dùng đã sửa
     private var lastText = ""
     private var shortcuts: [Shortcut.Role: Shortcut] = [.toggle: .load(.toggle), .pause: .load(.pause)]
     private var menuToggle: NSMenuItem!
     private var menuPause: NSMenuItem!
-    private let delayMenu = HideDelay.menu()
     private lazy var settings = SettingsWindow(
         current: { [unowned self] in shortcuts[$0]! },
         suspend: { [unowned self] in toggle = nil; pause = nil },
-        apply: { [unowned self] in change($0, to: $1) },
-        languageChanged: { [unowned self] in buildMenu(); bindKeys() })
+        apply: { [unowned self] in change($0, to: $1) })
     private var toggleLabel: String { shortcuts[.toggle]!.label }
     private var pauseLabel: String { shortcuts[.pause]!.label }
     private var listeningHint: String {
@@ -55,12 +55,50 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             popup.hide(after: 4)
         }
 
+        popup.onPickLanguage = { [weak self] in self?.recognize(in: $0) }
+        loadModel(speech, fallback: speech)
+    }
+
+    /// Đổi ngôn ngữ nhận giọng nói. Đang nói thì nhận lại cả đoạn đang thu bằng ngôn ngữ mới;
+    /// đang tạm dừng thì chữ đã có giữ nguyên, chỉ đoạn sau dùng ngôn ngữ mới.
+    private func recognize(in new: SpeechLanguage) {
+        guard new != speech else { return }
+        let old = speech
+        setSpeech(new)
+        loadModel(new, fallback: old)
+    }
+
+    private func setSpeech(_ language: SpeechLanguage) {
+        speech = language
+        SpeechLanguage.saved = language
+        popup.language = language
+    }
+
+    /// Nạp model (khoảng 0,1 giây), chỉ giữ một model trong bộ nhớ. Lỗi thì quay về ngôn ngữ cũ.
+    private func loadModel(_ language: SpeechLanguage, fallback: SpeechLanguage) {
         queue.async {
             do {
-                let t = try Transcriber(directory: Bundle.main.resourceURL!)
-                DispatchQueue.main.async { self.transcriber = t; self.state = .idle; self.item.button?.title = "🎙" }
+                let new = try Transcriber(directory: Bundle.main.resourceURL!, language: language)
+                var live: String?
+                if self.transcriber?.isLive == true {
+                    try new.start()
+                    self.relabeled = try new.transcribe(self.pcm) // nhanh hơn nhiều so với phát lại vào phiên trực tiếp
+                    live = self.relabeled
+                }
+                self.transcriber = new
+                let id = self.recordingID
+                DispatchQueue.main.async {
+                    if self.state == .loading { self.enter(.idle) }
+                    if let live, self.state == .recording, id == self.recordingID {
+                        self.popup.show(self.listeningHint, Self.append(live, to: self.draft))
+                    }
+                }
             } catch {
-                DispatchQueue.main.async { self.popup.show(tr("Could not load the model", "Không nạp được model"), error.localizedDescription) }
+                DispatchQueue.main.async {
+                    if self.speech == language { self.setSpeech(fallback) }
+                    guard self.state == .idle || self.state == .loading else { return }
+                    self.popup.show(tr("Could not load the model", "Không nạp được model"), error.localizedDescription)
+                }
             }
         }
     }
@@ -85,15 +123,38 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menuPause.target = self
         menu.addItem(withTitle: tr("Copy Last Text", "Chép lại lần cuối"), action: #selector(copyLast), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        // Không dùng submenu: macOS chừa riêng một cột cho dấu › làm phím tắt không thẳng mép phải
-        let delay = menu.addItem(withTitle: "", action: #selector(chooseDelay), keyEquivalent: "")
-        delay.target = self
-        delay.setTitleWithChevron(tr("Close Popup After", "Tắt popup sau khi xong"))
+        let header = menu.addItem(withTitle: tr("Speech Recognition Model", "Model nhận dạng giọng nói"), action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        for language in SpeechLanguage.allCases {
+            let item = menu.addItem(withTitle: language.name, action: #selector(pickSpeech), keyEquivalent: "")
+            item.target = self
+            item.representedObject = language
+        }
+        menu.addItem(.separator())
+        menu.addItem(SubmenuRow.item(tr("Close Popup After", "Tắt popup sau khi xong"), submenu: HideDelay.menu()))
+        menu.addItem(SubmenuRow.item(tr("Interface", "Giao diện"), submenu: interfaceMenu()))
         addItem(to: menu, tr("Settings…", "Cài đặt…"), key: ",", action: #selector(showPreferenceRows), target: self)
         menu.addItem(.separator())
         menu.addItem(withTitle: tr("About VoiceTyper", "Giới thiệu VoiceTyper"), action: #selector(openAbout), keyEquivalent: "").target = self
         addItem(to: menu, tr("Quit VoiceTyper", "Thoát VoiceTyper"), key: "q", action: #selector(NSApplication.terminate(_:)), target: NSApp)
+        menu.delegate = self
         item.menu = menu
+    }
+
+    private func interfaceMenu() -> ChoiceMenu {
+        ChoiceMenu(titles: { Language.allCases.map(\.name) },
+                   selected: { Language.allCases.firstIndex(of: .current) },
+                   choose: { [unowned self] in
+                       Language.current = Language.allCases[$0]
+                       buildMenu()
+                       bindKeys()
+                       settings.reload()
+                   })
+    }
+
+    /// Vẽ lại các dòng tự vẽ khi mục đang chọn thay đổi.
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for item in menu.items { item.view?.needsDisplay = true }
     }
 
     private func hotKey(_ s: Shortcut, _ action: @escaping (App) -> Void) -> HotKey? {
@@ -123,7 +184,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
-    @objc private func chooseDelay() { delayMenu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+    @objc private func pickSpeech(_ item: NSMenuItem) {
+        if let language = item.representedObject as? SpeechLanguage { recognize(in: language) }
+    }
 
     /// Làm mờ các mục chưa dùng được.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -131,6 +194,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(toggleRecording): return state != .loading && state != .processing
         case #selector(togglePause): return state == .recording || state == .paused
         case #selector(copyLast): return !lastText.isEmpty
+        case #selector(pickSpeech): item.state = item.representedObject as? SpeechLanguage == speech ? .on : .off; return true
         default: return true
         }
     }
@@ -186,18 +250,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Thu một đoạn mới, nối tiếp `draft`.
     private func record() throws {
-        guard let transcriber else { return }
         Inserter.prepare()
         recordingID += 1
         let id = recordingID
         let before = draft
         do {
-            try queue.sync { pcm = []; try transcriber.start() }
+            try queue.sync { pcm = []; relabeled = ""; try transcriber?.start() }
             try microphone.start { [weak self] chunk in
                 self?.queue.async {
-                    guard let self, id == self.recordingID, self.pcm.count < self.maxSamples else { return }
+                    guard let self, let transcriber = self.transcriber, id == self.recordingID,
+                          self.pcm.count < self.maxSamples else { return }
                     self.pcm += chunk
-                    let text = Self.append(transcriber.push(chunk), to: before)
+                    let live = transcriber.push(chunk)
+                    let text = Self.append(live, to: Self.append(self.relabeled, to: before))
                     let full = self.pcm.count >= self.maxSamples
                     DispatchQueue.main.async {
                         guard self.state == .recording, id == self.recordingID else { return }
@@ -222,18 +287,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private static func append(_ text: String, to draft: String) -> String {
         if draft.isEmpty || text.isEmpty { return draft + text }
-        return draft + (draft.last!.isWhitespace ? "" : " ") + text
+        let tight = draft.last!.isWhitespace || (isChinese(draft.last!) && isChinese(text.first!))
+        return draft + (tight ? "" : " ") + text
+    }
+
+    /// Chữ Hán và dấu câu toàn góc: viết liền, không cách.
+    private static func isChinese(_ c: Character) -> Bool {
+        c.unicodeScalars.contains { (0x3000...0x9FFF).contains($0.value) || (0xFF00...0xFFEF).contains($0.value) }
     }
 
     /// Dừng micro, nhận lại cả đoạn vừa thu rồi nối vào `draft`.
     private func closeSegment(then done: @escaping (Error?) -> Void) {
-        guard let transcriber else { return }
         microphone.stop()
         enter(.processing)
         popup.show(tr("Processing…", "Đang xử lý…"), draft)
         queue.async {
-            transcriber.cancel()
-            let result = Result { self.pcm.isEmpty ? "" : try transcriber.transcribe(self.pcm) }
+            self.transcriber?.cancel()
+            let result = Result { self.pcm.isEmpty ? "" : try self.transcriber?.transcribe(self.pcm) ?? "" }
             self.pcm = []
             DispatchQueue.main.async {
                 switch result {
@@ -264,13 +334,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func cancel() {
-        guard state == .recording || state == .paused, let transcriber else { return }
+        guard state == .recording || state == .paused else { return }
         if state == .paused { draft = popup.editedText }
         if !draft.isEmpty { lastText = draft } // lỡ tay huỷ vẫn lấy lại được bằng "Copy Last Text"
         microphone.stop()
         recordingID += 1
         enter(.idle)
-        queue.async { transcriber.cancel(); self.pcm = [] }
+        queue.async { self.transcriber?.cancel(); self.pcm = [] }
         popup.hide()
     }
 
@@ -318,7 +388,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 }
 
-/// Đọc file WAV/âm thanh bất kỳ (chế độ kiểm thử: VoiceTyper --file a.wav <thư mục model>)
+/// Đọc file WAV/âm thanh bất kỳ (chế độ kiểm thử: VoiceTyper --file a.wav <thư mục model> [vi|en|zh-Hans])
 func readAudio(_ url: URL) throws -> [Float] {
     let file = try AVAudioFile(forReading: url)
     guard file.processingFormat.sampleRate == 16000, file.processingFormat.channelCount == 1,
@@ -332,8 +402,9 @@ func readAudio(_ url: URL) throws -> [Float] {
 enum Main {
     static func main() throws {
         let args = CommandLine.arguments
-        if args.count == 4, args[1] == "--file" {
-            let transcriber = try Transcriber(directory: URL(fileURLWithPath: args[3]))
+        if args.count >= 4, args[1] == "--file" {
+            let transcriber = try Transcriber(directory: URL(fileURLWithPath: args[3]),
+                                              language: args.count > 4 ? SpeechLanguage(rawValue: args[4]) ?? .vietnamese : .vietnamese)
             let pcm = try readAudio(URL(fileURLWithPath: args[2]))
             try transcriber.start()
             var live = ""

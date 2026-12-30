@@ -26,13 +26,15 @@ struct ASRError: LocalizedError {
 
 final class Transcriber {
     private let models: OpaquePointer
+    private let language: String
     private var session: OpaquePointer?
     private var committed: [Word] = []
     private var open: [Word] = []
 
-    init(directory: URL) throws {
+    init(directory: URL, language: SpeechLanguage) throws {
+        self.language = language.rawValue
         var err = [CChar](repeating: 0, count: 512)
-        let asr = directory.appendingPathComponent("vi.tzf").path
+        let asr = directory.appendingPathComponent(language.modelFile).path
         let vad = directory.appendingPathComponent("silero_vad.onnx").path
         guard let m = tinyasr_load_file(asr, vad, &err, err.count) else {
             throw ASRError(errorDescription: String(cString: err))
@@ -42,11 +44,19 @@ final class Transcriber {
         tinyasr_set_threads(m, 4)
     }
 
+    deinit {
+        cancel()
+        tinyasr_free(models)
+    }
+
+    /// Đang nhận trực tiếp.
+    var isLive: Bool { session != nil }
+
     /// Bắt đầu nhận trực tiếp.
     func start() throws {
         cancel()
         var err = [CChar](repeating: 0, count: 512)
-        guard let s = tinyasr_session_new(models, "vi", nil, 1, 0, &err, err.count) else {
+        guard let s = tinyasr_session_new(models, language, nil, 1, 0, &err, err.count) else {
             throw ASRError(errorDescription: String(cString: err))
         }
         session = s
@@ -78,7 +88,7 @@ final class Transcriber {
     /// Xử lý lại cả đoạn ghi âm: chính xác hơn và có dấu câu tốt hơn nhận trực tiếp.
     func transcribe(_ pcm: [Float]) throws -> String {
         var err = [CChar](repeating: 0, count: 512)
-        guard let f = tinyasr_file_new(models, "vi", 0, &err, err.count) else {
+        guard let f = tinyasr_file_new(models, language, 0, &err, err.count) else {
             throw ASRError(errorDescription: String(cString: err))
         }
         defer { tinyasr_file_free(f) }
